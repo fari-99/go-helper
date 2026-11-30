@@ -9,6 +9,7 @@ import (
 
 type TokenData struct {
 	Origin      string   `json:"origin,omitempty"`
+	AppID       string   `json:"app_id,omitempty"` // client app (X-APP-KEY) the token was issued to
 	Authorized  bool     `json:"authorized,omitempty"`
 	UserDetails string   `json:"user_details,omitempty"`
 	AppData     *AppData `json:"app_data,omitempty"`

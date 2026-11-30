@@ -62,10 +62,18 @@ type SignedToken struct {
 }
 
 func NewJwt(accessSecret, refreshSecret, signedMethod string) *BaseJwt {
+	base := newBaseJwt()
+	base.accessSecret = []byte(accessSecret)
+	base.refreshSecret = []byte(refreshSecret)
+	base.signingMethod = jwt.GetSigningMethod(signedMethod)
+
+	return base
+}
+
+// newBaseJwt returns a BaseJwt with default expiry, roles and env overrides but no
+// secrets, so BaseJwk can reuse the claim building without the HMAC part.
+func newBaseJwt() *BaseJwt {
 	base := BaseJwt{
-		accessSecret:       []byte(accessSecret),
-		refreshSecret:      []byte(refreshSecret),
-		signingMethod:      jwt.GetSigningMethod(signedMethod),
 		expiredAccess:      1,
 		expiredAccessType:  time.Hour * 24, // 24 hour or 1 day
 		expiredRefresh:     7,
@@ -233,19 +241,28 @@ func (base *BaseJwt) ParseToken(typeClaims, jwtToken string) (*JwtMapClaims, err
 	}
 
 	if claims, ok := token.Claims.(*JwtMapClaims); ok && token.Valid {
-		if claims.TokenData.UserDetails != "" {
-			userDetails, err := DecryptUserDetails(claims.TokenData.UserDetails)
-			if err != nil {
-				return nil, err
-			}
-
-			claims.UserDetails = &userDetails
+		if err := decryptClaimsUserDetails(claims); err != nil {
+			return nil, err
 		}
 
 		return claims, nil
 	}
 
 	return nil, err
+}
+
+func decryptClaimsUserDetails(claims *JwtMapClaims) error {
+	if claims.TokenData.UserDetails == "" {
+		return nil
+	}
+
+	userDetails, err := DecryptUserDetails(claims.TokenData.UserDetails)
+	if err != nil {
+		return err
+	}
+
+	claims.UserDetails = &userDetails
+	return nil
 }
 
 func (base *BaseJwt) SetExpired(expiredAccess int, accessType time.Duration, expiredRefresh int, refreshType time.Duration) (*BaseJwt, error) {
