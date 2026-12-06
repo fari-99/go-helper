@@ -1,6 +1,6 @@
 module github.com/fari-99/go-helper
 
-go 1.26.8
+go 1.27.4
 
 require (
 	cloud.google.com/go/storage v1.71.1
@@ -16,7 +16,7 @@ require (
 	github.com/go-ozzo/ozzo-validation/v4 v4.4.1
 	github.com/go-playground/locales v0.14.2
 	github.com/go-resty/resty/v2 v2.17.2
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
 	github.com/jlaffaye/ftp v0.2.4
 	github.com/joho/godotenv v1.5.1
@@ -26,7 +26,7 @@ require (
 	github.com/redis/go-redis/v9 v9.22.0
 	github.com/spf13/cast v1.10.0
 	github.com/xendit/xendit-go v1.0.25
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba
 	google.golang.org/api v0.317.0
 	gorm.io/gorm v1.31.2

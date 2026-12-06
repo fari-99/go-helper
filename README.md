@@ -323,7 +323,7 @@ Two signers are available, with the same builder API:
 
 | | `NewJwt` | `NewJwk` |
 |---|---|---|
-| Signing | HMAC (`HS256`/`HS512`), one shared secret | Asymmetric (`ES256` recommended, `EdDSA`, `RS*`, `PS*`) |
+| Signing | HMAC (`HS256`/`HS512`), one shared secret | Asymmetric (`ES256` recommended, `EdDSA`, `RS*`, `PS*`, post-quantum `ML-DSA-44/65/87`) |
 | Who can verify | Only whoever holds the secret, so that party can also sign | Anyone with the public key (JWKS), and they can't sign |
 | Key rotation | Change the secret, which invalidates every token | Several keys live side by side, chosen by the `kid` header |
 | Client app tracking | — | `app_id` claim, checked against `X-APP-KEY` |
@@ -452,6 +452,102 @@ jwks, err := keys.PublicJWKS() // serve at /.well-known/jwks.json
 
 Other backends can verify your tokens with these keys. A JWKS contains no private key
 material.
+
+#### Post-quantum keys (ML-DSA)
+
+RSA, ECDSA (`ES*`) and EdDSA could be broken by a large quantum computer. ML-DSA
+(FIPS 204) is the NIST post-quantum signature scheme, and `NewJwk` supports it with the
+JOSE names from RFC 9964:
+
+| Alg | Security level | Public key | Signature |
+|---|---|---|---|
+| `ML-DSA-44` | NIST category 2 | 1312 bytes | 2420 bytes |
+| `ML-DSA-65` | NIST category 3 (recommended) | 1952 bytes | 3309 bytes |
+| `ML-DSA-87` | NIST category 5 | 2592 bytes | 4627 bytes |
+
+It needs Go 1.27 or later (`crypto/mldsa`). Nothing else changes: issuing, verifying,
+rotating, per-app keys and the JWKS all work as above.
+
+**Create the key pair** with a small one-off program. Put it in the service that imports
+go-helper and issues the tokens, not in go-helper itself, for example
+`cmd/tasks/genkey/main.go` in that service:
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/fari-99/go-helper/token_generator"
+)
+
+func main() {
+	key, err := token_generator.GenerateJwkKey("ML-DSA-65")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	private, err := key.MarshalPrivate() // the private JWK, keep it secret
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	public, err := key.MarshalPublic() // the public JWK, safe to share
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := os.WriteFile("mldsa_private.jwk.json", private, 0o600); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile("mldsa_public.jwk.json", public, 0o644); err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println("kid:", key.Kid)
+}
+```
+
+```sh
+go run ./cmd/tasks/genkey   # from the service's root
+```
+
+The files are JWKs with key type `AKP` (RFC 9964). The private one holds the 32-byte seed
+in `priv`; the public one only has `pub`:
+
+```json
+{"use":"sig","kty":"AKP","kid":"Xq3…","alg":"ML-DSA-65","pub":"q1Vh…","priv":"3Jf9…"}
+```
+
+Store the private JWK the same way as any other private key (secret manager, or encrypted
+with `crypts`), and delete the local file once it is stored. Then load it at startup
+exactly as in step 2:
+
+```go
+key, err := token_generator.ParseJwkKey(privateJSON) // alg and kid come from the JWK
+err = keys.Add(key)
+err = keys.SetActive(key.Kid)
+```
+
+A backend that only verifies loads `mldsa_public.jwk.json` (or your
+`/.well-known/jwks.json`) with `ParseJwkKey` and `Add`, without `SetActive`.
+
+**Moving from `ES256` to ML-DSA** is a normal rotation: `Add` and `SetActive` the ML-DSA
+key, keep the old key until its refresh tokens expire, then `Remove` it.
+
+Things to check before switching:
+
+- **Token size.** An `ML-DSA-65` token is about 5 KB, against about 1 KB with `ES256`.
+  Check your header and cookie limits (a single cookie is limited to 4 KB, and many
+  proxies cap headers at 8 KB).
+- **Every verifier must support ML-DSA.** A backend on another JWT library may not
+  understand `alg: ML-DSA-65` or key type `AKP` in the JWKS yet. Golang-jwt doesn't
+  support it on its own; this package registers the signing methods
+  (`token_generator.SigningMethodMLDSA44/65/87`), so importing `token_generator` is enough.
+- **HMAC (`NewJwt`) doesn't need this.** Quantum attacks don't break `HS256`/`HS512` the
+  way they break RSA and elliptic curves; a secret of 256 bits or more stays safe.
 
 #### A note on `X-APP-KEY`
 

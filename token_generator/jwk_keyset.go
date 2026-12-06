@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -38,6 +39,13 @@ var supportedJwkAlgs = map[string]bool{
 	"EdDSA": true,
 	"RS256": true, "RS384": true, "RS512": true,
 	"PS256": true, "PS384": true, "PS512": true,
+	"ML-DSA-44": true, "ML-DSA-65": true, "ML-DSA-87": true, // post-quantum, see jwt_mldsa.go
+}
+
+var mldsaParams = map[string]mldsa.Parameters{
+	"ML-DSA-44": mldsa.MLDSA44(),
+	"ML-DSA-65": mldsa.MLDSA65(),
+	"ML-DSA-87": mldsa.MLDSA87(),
 }
 
 // JwkKey is one asymmetric key in a JwkKeySet.
@@ -53,8 +61,13 @@ type JwkKey struct {
 	Public  crypto.PublicKey
 }
 
-// GenerateJwkKey creates a new key pair for alg (ES256 recommended, or EdDSA).
-// The kid is the RFC 7638 thumbprint of the public key.
+// GenerateJwkKey creates a new key pair for alg (ES256 recommended, or EdDSA; for
+// post-quantum, ML-DSA-65, or ML-DSA-44/87). The kid is the RFC 7638 thumbprint of
+// the public key.
+//
+// ML-DSA tokens are big (an ML-DSA-65 signature alone is ~4.4 KB base64), so check
+// they still fit in your headers/cookies, and every verifier must understand ML-DSA
+// (alg per RFC 9964, key type "AKP" in the JWKS).
 func GenerateJwkKey(alg string) (*JwkKey, error) {
 	var private crypto.Signer
 	var err error
@@ -70,6 +83,8 @@ func GenerateJwkKey(alg string) (*JwkKey, error) {
 		_, private, err = ed25519.GenerateKey(rand.Reader)
 	case "RS256", "RS384", "RS512", "PS256", "PS384", "PS512":
 		private, err = rsa.GenerateKey(rand.Reader, 3072)
+	case "ML-DSA-44", "ML-DSA-65", "ML-DSA-87":
+		private, err = mldsa.GenerateKey(mldsaParams[alg])
 	default:
 		return nil, ErrJwkUnsupportedAlg
 	}
@@ -174,6 +189,10 @@ func (k *JwkKey) validate() error {
 		}
 		if public.N.BitLen() < 2048 {
 			return ErrJwkWeakKey
+		}
+	case *mldsa.PublicKey:
+		if params, ok := mldsaParams[k.Alg]; !ok || public == nil || public.Parameters() != params {
+			return ErrJwkKeyAlgMismatch
 		}
 	default:
 		return ErrJwkKeyAlgMismatch

@@ -50,7 +50,7 @@ func signJwk(t *testing.T, keys *token_generator.JwkKeySet, appID string) *token
 }
 
 func TestJwkSignAndParse(t *testing.T) {
-	for _, alg := range []string{"ES256", "EdDSA", "RS256"} {
+	for _, alg := range []string{"ES256", "EdDSA", "RS256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"} {
 		t.Run(alg, func(t *testing.T) {
 			keys := token_generator.NewJwkKeySet()
 			key := newActiveKey(t, keys, alg, "")
@@ -248,5 +248,88 @@ func TestJwkKeyMarshalling(t *testing.T) {
 	}
 	if err := keys.Add(&token_generator.JwkKey{Kid: "x", Alg: "HS256", Public: verifyOnly.Public}); !errors.Is(err, token_generator.ErrJwkUnsupportedAlg) {
 		t.Fatalf("HS256 should be refused, got %v", err)
+	}
+}
+
+func TestJwkMLDSAKeyMarshalling(t *testing.T) {
+	key, err := token_generator.GenerateJwkKey("ML-DSA-65")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	private, err := key.MarshalPrivate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(private), `"kty":"AKP"`) || !strings.Contains(string(private), `"alg":"ML-DSA-65"`) {
+		t.Fatalf("expected an AKP ML-DSA-65 jwk, got %s", private)
+	}
+
+	parsed, err := token_generator.ParseJwkKey(private)
+	if err != nil {
+		t.Fatalf("parse private jwk: %v", err)
+	}
+	if parsed.Kid != key.Kid || parsed.Private == nil {
+		t.Fatalf("round trip lost kid or private part")
+	}
+
+	keys := token_generator.NewJwkKeySet()
+	if err := keys.Add(parsed); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.SetActive(parsed.Kid); err != nil {
+		t.Fatal(err)
+	}
+	tokens := signJwk(t, keys, "")
+
+	jwks, err := keys.PublicJWKS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(jwks), parsed.Kid) || strings.Contains(string(jwks), `"priv"`) {
+		t.Fatalf("public jwks should contain the kid and no private part: %s", jwks)
+	}
+
+	// another backend that only has the public JWK can verify
+	public, _ := key.MarshalPublic()
+	verifyOnly, err := token_generator.ParseJwkKey(public)
+	if err != nil {
+		t.Fatalf("parse public jwk: %v", err)
+	}
+	if verifyOnly.Private != nil {
+		t.Fatal("public jwk should parse without a private part")
+	}
+
+	verifierKeys := token_generator.NewJwkKeySet()
+	if err := verifierKeys.Add(verifyOnly); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := token_generator.NewJwk(verifierKeys).ParseToken("access_token", tokens.AccessToken); err != nil {
+		t.Fatalf("verify with public jwk only: %v", err)
+	}
+
+	// key of one parameter set can't be registered under another
+	mismatch := &token_generator.JwkKey{Kid: "x", Alg: "ML-DSA-44", Public: verifyOnly.Public}
+	if err := keys.Add(mismatch); !errors.Is(err, token_generator.ErrJwkKeyAlgMismatch) {
+		t.Fatalf("ML-DSA-65 key as ML-DSA-44: err = %v, want ErrJwkKeyAlgMismatch", err)
+	}
+}
+
+func TestJwkMLDSARejectsTamperedSignature(t *testing.T) {
+	keys := token_generator.NewJwkKeySet()
+	newActiveKey(t, keys, "ML-DSA-44", "")
+	tokens := signJwk(t, keys, "")
+
+	parts := strings.Split(tokens.AccessToken, ".")
+	sig := []byte(parts[2])
+	if sig[10] == 'A' {
+		sig[10] = 'B'
+	} else {
+		sig[10] = 'A'
+	}
+	tampered := parts[0] + "." + parts[1] + "." + string(sig)
+
+	if _, err := token_generator.NewJwk(keys).ParseToken("access_token", tampered); !errors.Is(err, jwt.ErrTokenSignatureInvalid) {
+		t.Fatalf("err = %v, want ErrTokenSignatureInvalid", err)
 	}
 }
