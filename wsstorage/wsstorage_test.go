@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/fari-99/go-helper/storages"
 )
 
 func localConfig(t *testing.T) Config {
@@ -102,22 +104,39 @@ func (c *cancelAfterFirstRead) Read(p []byte) (int, error) {
 	return 0, context.Canceled
 }
 
-func TestSafeExtension(t *testing.T) {
-	cases := map[string]string{
-		"a.JPG":                 ".jpg",
-		"a":                     "",
-		"a.tar.gz":              ".gz",
-		"../../a.txt":           ".txt",
-		`c:\x\evil.exe`:         ".exe",
-		"a.":                    "",
-		"a.bad ext":             "",
-		"a.waytoolongextension": "",
+func TestUploadExtensionComesFromContent(t *testing.T) {
+	cfg := localConfig(t)
+	html := []byte("<!DOCTYPE html><html><script>steal()</script></html>")
+
+	// a client-supplied ".go"/".exe"/".jpg" extension must never reach the disk
+	for _, name := range []string{"evil.go", "evil.exe", "photo.jpg"} {
+		result, err := Upload(context.Background(), cfg, "docs", name, bytes.NewReader(html), 1024)
+		if err != nil {
+			t.Fatalf("%s: upload failed: %v", name, err)
+		}
+		if result.Mime != "text/html; charset=utf-8" || !strings.HasSuffix(result.Filename, ".html") {
+			t.Errorf("%s: got mime %q filename %q, want sniffed text/html with .html", name, result.Mime, result.Filename)
+		}
+		if result.OriginalFilename != name {
+			t.Errorf("original filename = %q, want %q", result.OriginalFilename, name)
+		}
+	}
+}
+
+func TestUploadSameNameGetsDistinctFiles(t *testing.T) {
+	cfg := localConfig(t)
+
+	first, err := Upload(context.Background(), cfg, "docs", "invoice.txt", strings.NewReader("first"), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Upload(context.Background(), cfg, "docs", "invoice.txt", strings.NewReader("second"), 1024)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	for input, want := range cases {
-		if got := safeExtension(input); got != want {
-			t.Errorf("safeExtension(%q) = %q, want %q", input, got, want)
-		}
+	if first.Filename == second.Filename {
+		t.Fatalf("both uploads got filename %q", first.Filename)
 	}
 }
 
@@ -141,7 +160,7 @@ func TestDetectMimeAudio(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := detectMime(data[:min(len(data), 3072)], name)
+		got, _ := storages.DetectContentType(data[:min(len(data), 3072)], name)
 		t.Logf("%s -> %s", name, got)
 		if !strings.HasPrefix(got, "audio/") {
 			t.Errorf("%s: got %s", name, got)

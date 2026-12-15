@@ -4,23 +4,27 @@ import (
     "fmt"
     "image/jpeg"
     "io"
-    "log"
     "mime/multipart"
     "os"
 )
 
-func (base *StorageBase) localUpload(contentTypeData FileData, scaled int, file multipart.File) error {
-    storagePath := contentTypeData.StoragePath
-    fileName := contentTypeData.Filename
+func (base *StorageBase) localUpload(contentTypeData FileData, scaled int, file multipart.File) (err error) {
+    filePath := contentTypeData.StoragePath + contentTypeData.Filename
 
-    log.Print(storagePath + fileName)
-    // setup new file
-    out, err := os.OpenFile(storagePath+fileName, os.O_WRONLY|os.O_CREATE, 0666)
+    // O_EXCL: never write into a file that already exists (it belongs to another record)
+    out, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0640)
     if err != nil {
-        return fmt.Errorf("temporary file not created, err := %s", err.Error())
+        return fmt.Errorf("file not created, err := %s", err.Error())
     }
 
-    defer out.Close()
+    defer func() {
+        if closeErr := out.Close(); err == nil {
+            err = closeErr
+        }
+        if err != nil {
+            _ = os.Remove(filePath)
+        }
+    }()
 
     if contentTypeData.IsImage {
         // encode all image.Image to jpeg
@@ -28,8 +32,6 @@ func (base *StorageBase) localUpload(contentTypeData FileData, scaled int, file 
         var opt jpeg.Options
         opt.Quality = scaled
         err = jpeg.Encode(out, contentTypeData.ImageFile, &opt)
-        contentTypeData.ContentType = "image/jpeg"
-
         if err != nil {
             return fmt.Errorf("encode image failed, err := %s", err.Error())
         }

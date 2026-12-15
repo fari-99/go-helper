@@ -1,8 +1,6 @@
 package storages
 
 import (
-    "crypto/md5"
-    "encoding/hex"
     "fmt"
     "os"
     "time"
@@ -36,16 +34,4 @@ func (base *StorageBase) generatePath(sType string) (string, string, error) {
     }
 
     return filePath, datePath, nil
-}
-
-// generate filename
-func (base *StorageBase) generateName(tmpName string, ext string) string {
-    ctime := time.Now().Local()
-    filename := tmpName + ctime.Format(time.UnixDate)
-    hash := md5.Sum([]byte(filename))
-
-    // encode hash to string
-    newName := hex.EncodeToString(hash[:])
-
-    return newName + ext
 }

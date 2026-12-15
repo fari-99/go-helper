@@ -8,17 +8,11 @@ package wsstorage
 import (
 	"bufio"
 	"context"
-	"crypto/md5"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	stdmime "mime"
 	"os"
-	"path"
-	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,8 +21,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	manager "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/gabriel-vasile/mimetype"
 	"google.golang.org/api/option"
+
+	"github.com/fari-99/go-helper/storages"
 )
 
 type Driver string
@@ -40,12 +35,11 @@ const (
 )
 
 var (
-	ErrEmptyFile     = errors.New("file is empty")
-	ErrFileTooLarge  = errors.New("file exceeds the maximum allowed size")
-	ErrInvalidType   = errors.New("invalid file type")
-	errStoragePath   = errors.New("storage path is not configured")
-	fileTypePattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	extensionPattern = regexp.MustCompile(`^\.[A-Za-z0-9]{1,10}$`)
+	ErrEmptyFile    = errors.New("file is empty")
+	ErrFileTooLarge = errors.New("file exceeds the maximum allowed size")
+	ErrInvalidType  = errors.New("invalid file type")
+	errStoragePath  = errors.New("storage path is not configured")
+	fileTypePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
 type S3Config struct {
@@ -111,7 +105,8 @@ func ValidFileType(fileType string) bool {
 
 // Upload streams body to the configured backend. At most maxBytes are accepted (maxBytes <= 0 means
 // unlimited); a longer body aborts the upload with ErrFileTooLarge and nothing is stored. The MIME
-// type is sniffed from the first bytes, never taken from the client. Content is stored unmodified.
+// type and the stored extension are sniffed from the first bytes, never taken from the client.
+// Content is stored unmodified.
 func Upload(ctx context.Context, cfg Config, fileType, originalName string, body io.Reader, maxBytes int64) (*Result, error) {
 	if !ValidFileType(fileType) {
 		return nil, ErrInvalidType
@@ -128,8 +123,9 @@ func Upload(ctx context.Context, cfg Config, fileType, originalName string, body
 		return nil, err
 	}
 
-	mime := detectMime(head, originalName)
-	name := generateName(originalName, safeExtension(originalName))
+	// MIME and extension both come from the content, never from the client's filename
+	mime, ext := storages.DetectContentType(head, originalName)
+	name := storages.RandomFilename(ext)
 	datePath := time.Now().Local().Format("2006/01/02/")
 
 	switch cfg.Driver {
@@ -155,20 +151,6 @@ func Upload(ctx context.Context, cfg Config, fileType, originalName string, body
 		OriginalFilename: originalName,
 		Size:             limited.read,
 	}, nil
-}
-
-// detectMime sniffs the magic bytes; audio/video without any (octet-stream) is resolved by extension.
-func detectMime(head []byte, originalName string) string {
-	detected := mimetype.Detect(head).String()
-	if detected != "application/octet-stream" {
-		return detected
-	}
-
-	byExt, _, err := stdmime.ParseMediaType(stdmime.TypeByExtension(strings.ToLower(path.Ext(originalName))))
-	if err == nil && (strings.HasPrefix(byExt, "audio/") || strings.HasPrefix(byExt, "video/")) {
-		return byExt
-	}
-	return detected
 }
 
 // limitReader fails (instead of silently truncating) once more than the limit has been read.
@@ -290,20 +272,4 @@ func uploadLocal(basePath, fileType, datePath, name string, body io.Reader) (err
 	}
 
 	return nil
-}
-
-func safeExtension(originalName string) string {
-	ext := filepath.Ext(path.Base(strings.ReplaceAll(originalName, "\\", "/")))
-	if !extensionPattern.MatchString(ext) {
-		return ""
-	}
-	return strings.ToLower(ext)
-}
-
-// generateName mirrors go-helper: md5(name + timestamp) + extension. A nanosecond suffix is added so
-// two uploads of the same name in the same second do not collide.
-func generateName(originalName, ext string) string {
-	seed := originalName + time.Now().Local().Format(time.UnixDate) + strconv.FormatInt(time.Now().UnixNano(), 10)
-	hash := md5.Sum([]byte(seed))
-	return hex.EncodeToString(hash[:]) + ext
 }
