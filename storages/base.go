@@ -8,14 +8,10 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
-	"mime"
 	"mime/multipart"
 	"os"
-	"path"
 	"strings"
 	"time"
-
-	"github.com/gabriel-vasile/mimetype"
 
 	gohelper "github.com/fari-99/go-helper"
 )
@@ -161,8 +157,7 @@ func (base *StorageBase) UploadFiles() (storageModel *StorageData, err error) {
 		return
 	}
 
-	// Generate hash
-	fileName := base.generateName(fileHeader.Filename, contentTypeData.Extension)
+	fileName := RandomFilename(contentTypeData.Extension)
 
 	contentTypeData.StoragePath = storagePath
 	contentTypeData.Filename = fileName
@@ -238,38 +233,41 @@ func (base *StorageBase) getFileData(fileHeader *multipart.FileHeader) (contentT
 		return
 	}
 
-	_, _ = file.Seek(0, 0)
-	contentType := mimetype.Detect(buffer[:n]).String()
+	contentType, ext := DetectContentType(buffer[:n], fileHeader.Filename)
 
 	var img image.Image
 	var isImage = true
-	var ext string
 
 	switch contentType {
-	case ContentTypePNG:
-		img, err = png.Decode(file)
+	case ContentTypePNG, ContentTypeGIF, ContentTypeJPEG, ContentTypeJPG:
+		// check the declared size before decoding: decoders allocate the full pixel buffer
+		if _, err = file.Seek(0, io.SeekStart); err != nil {
+			return
+		}
+		if err = CheckImageDimensions(file); err != nil {
+			return
+		}
+		if _, err = file.Seek(0, io.SeekStart); err != nil {
+			return
+		}
+
+		switch contentType {
+		case ContentTypePNG:
+			img, err = png.Decode(file)
+		case ContentTypeGIF:
+			img, err = gif.Decode(file)
+		default:
+			img, err = jpeg.Decode(file)
+		}
+		if err != nil {
+			return
+		}
+
+		// images are always re-encoded to JPEG by the uploaders
 		ext = ".jpg"
-	case ContentTypeGIF:
-		img, err = gif.Decode(file)
-		ext = ".jpg"
-	case ContentTypeJPEG:
-		img, err = jpeg.Decode(file)
-		ext = ".jpg"
-	case ContentTypeJPG:
-		img, err = jpeg.Decode(file)
-		ext = ".jpg"
+		contentType = ContentTypeJPEG
 	default:
 		isImage = false
-		// Get file extension
-		ext = path.Ext(fileHeader.Filename)
-
-		// backstop for audio/video without magic bytes, only media types are trusted by extension
-		if contentType == "application/octet-stream" {
-			if byExt, _, mimeErr := mime.ParseMediaType(mime.TypeByExtension(strings.ToLower(ext))); mimeErr == nil &&
-				(strings.HasPrefix(byExt, "audio/") || strings.HasPrefix(byExt, "video/")) {
-				contentType = byExt
-			}
-		}
 	}
 
 	contentTypeData = FileData{

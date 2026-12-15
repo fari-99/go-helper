@@ -109,6 +109,10 @@ func (base *StorageBase) gcsUpload(contentTypeData FileData, scaled int, file mu
 	if err != nil {
 		return fmt.Errorf("bad GCS credentials, err := %s", err.Error())
 	}
+	defer func() {
+		_ = fileTemp.Close()
+		_ = os.Remove(fileTemp.Name())
+	}()
 
 	if contentTypeData.IsImage {
 		// encode all image.Image to jpeg
@@ -116,7 +120,6 @@ func (base *StorageBase) gcsUpload(contentTypeData FileData, scaled int, file mu
 		var opt jpeg.Options
 		opt.Quality = scaled
 		err = jpeg.Encode(fileTemp, contentTypeData.ImageFile, &opt)
-		contentTypeData.ContentType = "image/jpeg"
 
 		if err != nil {
 			return fmt.Errorf("encode image failed -GCS-, err := %s", err.Error())
